@@ -1,44 +1,22 @@
-name: Build Medical Dictionary
-on:
-  push:
-  workflow_dispatch:
-
-jobs:
-  build:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-
-      - name: Install OCaml and Dune
-        uses: ocaml/setup-ocaml@v3
-        with:
-          ocaml-compiler: 5.4.0
-          dune-cache: true
-
       - name: Fetch Tools and Medical Wordlist
         run: |
-          HOST="github.com"
-          git clone --depth 1 "https://${HOST}/Julow/cdict.git" cdict
-          git clone --depth 1 "https://${HOST}/glutanimate/wordlist-medicalterms-en.git" med_repo
-          git clone --depth 1 "https://${HOST}/dwyl/english-words.git" eng_repo
+          git clone --depth 1 https://github.com/Julow/cdict.git cdict
+          git clone --depth 1 https://github.com/glutanimate/wordlist-medicalterms-en.git med_repo
+          git clone --depth 1 https://github.com/dwyl/english-words.git eng_repo
+
           mkdir -p aosp-dictionaries/wordlists
-          echo "dictionary=main:en_US,locale=en_US,description=English (Medical),date=1700000000,version=1" > aosp-dictionaries/wordlists/main_en_US.combined
-          awk 'NF {print " word=" tolower($0) ",f=150"}' eng_repo/words_alpha.txt >> aosp-dictionaries/wordlists/main_en_US.combined
-          awk 'NF {print " word=" tolower($0) ",f=160"}' med_repo/wordlist.txt >> aosp-dictionaries/wordlists/main_en_US.combined
+          mkdir -p aosp-dictionaries/wordlists_experimental
 
-      - name: Install Dependencies and Build Dictionary
-        run: |
-          pip install babel
-          opam install -y dune re jsont bytesrw
-          opam install -y --deps-only ./cdict || true
-          eval $(opam env)
-          bash build.sh
-          cat v*/dictionaries.xml
+          OUT=aosp-dictionaries/wordlists_experimental/main_en_US.combined
+          echo "dictionary=main:en_US,locale=en_US,description=English (Medical),date=1700000000,version=1" > "$OUT"
 
-      - name: Upload Built Dictionary
-        uses: actions/upload-artifact@v4
-        with:
-          name: medical-dict
-          path: |
-            v*/en_US.dict
-            v*/dictionaries.xml
+          # English words, lower freq
+          tr 'A-Z' 'a-z' < eng_repo/words_alpha.txt | grep -E '^[a-z]+$' | sort -u \
+            | awk '{print " word=" $0 ",f=150"}' >> "$OUT"
+
+          # Medical words, higher freq so they rank first
+          tr 'A-Z' 'a-z' < med_repo/wordlist.txt | grep -E '^[a-z]+$' | sort -u \
+            | awk '{print " word=" $0 ",f=200"}' >> "$OUT"
+
+          cp "$OUT" aosp-dictionaries/wordlists/main_en_US.combined
+          wc -l "$OUT" && head -5 "$OUT"
