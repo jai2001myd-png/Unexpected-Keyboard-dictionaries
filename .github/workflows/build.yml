@@ -8,8 +8,6 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-        with:
-          submodules: recursive
 
       - name: Install OCaml and Dune
         uses: ocaml/setup-ocaml@v3
@@ -19,14 +17,16 @@ jobs:
       - name: Install Python Babel
         run: pip install babel
 
-      - name: Add Medical Words to English Dictionary
+      - name: Fetch Tools and Medical Wordlist
         run: |
           HOST="github.com"
-          REPO="glutanimate/wordlist-medicalterms-en.git"
-          git clone --depth 1 "https://${HOST}/${REPO}" med_repo
-          awk 'NF {print " word=" tolower($0) ",f=150"}' med_repo/wordlist.txt >> aosp-dictionaries/wordlists/main_en_US.combined
-          rm -rf aosp-dictionaries/wordlists_experimental/main_*.combined
-          find aosp-dictionaries/wordlists/ -name "main_*.combined" ! -name "main_en_US.combined" -delete
+          git clone --depth 1 "https://${HOST}/Julow/cdict.git" cdict
+          git clone --depth 1 "https://${HOST}/glutanimate/wordlist-medicalterms-en.git" med_repo
+          git clone --depth 1 "https://${HOST}/dwyl/english-words.git" eng_repo
+          mkdir -p aosp-dictionaries/wordlists
+          echo "dictionary=main:en_US,locale=en_US,description=English (Medical),date=1700000000,version=1" > aosp-dictionaries/wordlists/main_en_US.combined
+          awk 'NF {print " word=" tolower($0) ",f=150"}' eng_repo/words_alpha.txt >> aosp-dictionaries/wordlists/main_en_US.combined
+          awk 'NF {print " word=" tolower($0) ",f=160"}' med_repo/wordlist.txt >> aosp-dictionaries/wordlists/main_en_US.combined
 
       - name: Build Dictionary
         run: bash build.sh
