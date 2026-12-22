@@ -28,7 +28,9 @@ jobs:
 
       - name: Install Dependencies and Build Dictionary
         run: |
-          opam install -y dune re
+          pip install babel
+          opam install -y dune re jsont bytesrw
+          opam install -y --deps-only ./cdict || true
           eval $(opam env)
           bash build.sh
           cat v*/dictionaries.xml
