@@ -1,5 +1,6 @@
 name: Build Medical Dictionary
 on:
+  push:
   workflow_dispatch:
 
 jobs:
@@ -20,7 +21,9 @@ jobs:
 
       - name: Add Medical Words to English Dictionary
         run: |
-          git clone --depth 1 https://github.com med_repo
+          HOST="github.com"
+          REPO="glutanimate/wordlist-medicalterms-en.git"
+          git clone --depth 1 "https://${HOST}/${REPO}" med_repo
           awk 'NF {print " word=" tolower($0) ",f=150"}' med_repo/wordlist.txt >> aosp-dictionaries/wordlists/main_en_US.combined
           rm -rf aosp-dictionaries/wordlists_experimental/main_*.combined
           find aosp-dictionaries/wordlists/ -name "main_*.combined" ! -name "main_en_US.combined" -delete
