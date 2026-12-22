@@ -1,46 +1,189 @@
 
-      - name: Install Dependencies and Build Dictionary
+name: Build Medical Dictionary
+
+'on':
+  push: {}
+  workflow_dispatch: {}
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+
+    steps:
+      # 1. Checkout your repository
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+
+      # 2. Install OCaml
+      - name: Install OCaml
+        uses: ocaml/setup-ocaml@v3
+        with:
+          ocaml-compiler: 5.4.0
+
+      # 3. Install system tools
+      - name: Install System Dependencies
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y make gzip git python3-venv
+
+      # 4. Fetch dictionary sources
+      - name: Fetch Tools and Medical Wordlist
+        run: |
+          set -euo pipefail
+
+          rm -rf cdict med_repo eng_repo aosp-dictionaries
+
+          git clone --depth 1 https://github.com/Julow/cdict.git cdict
+          git clone --depth 1 https://github.com/glutanimate/wordlist-medicalterms-en.git med_repo
+          git clone --depth 1 https://github.com/dwyl/english-words.git eng_repo
+
+          mkdir -p aosp-dictionaries/wordlists
+          mkdir -p aosp-dictionaries/wordlists_experimental
+
+          test -s eng_repo/words_alpha.txt
+          test -s med_repo/wordlist.txt
+
+          python3 - <<'PY'
+          import re
+          import pathlib
+
+          words = {}
+
+          def add(path, freq):
+              for line in pathlib.Path(path).read_text(
+                  encoding="utf-8", errors="ignore"
+              ).splitlines():
+                  w = line.strip().lower()
+
+                  if re.fullmatch(r"[a-z][a-z']*", w):
+                      words[w] = max(words.get(w, 0), freq)
+
+          add("eng_repo/words_alpha.txt", 150)
+          add("med_repo/wordlist.txt", 200)
+
+          if not words:
+              raise SystemExit("ERROR: No words collected")
+
+          out = pathlib.Path(
+              "aosp-dictionaries/wordlists_experimental/main_en_US.combined"
+          )
+
+          with out.open("w", encoding="utf-8") as f:
+              f.write(
+                  "dictionary=main:en_US,locale=en_US,"
+                  "description=English (Medical),"
+                  "date=1700000000,version=1\n"
+              )
+
+              for w in sorted(words):
+                  f.write(f" word={w},f={words[w]}\n")
+
+          print(f"Successfully collected {len(words)} words")
+          PY
+
+          cp \
+            aosp-dictionaries/wordlists_experimental/main_en_US.combined \
+            aosp-dictionaries/wordlists/main_en_US.combined
+
+          test -s aosp-dictionaries/wordlists/main_en_US.combined
+
+          ls -lh aosp-dictionaries/wordlists/
+          ls -lh aosp-dictionaries/wordlists_experimental/
+
+      # 5. Install OCaml dependencies
+      - name: Install OCaml Dependencies
+        run: |
+          set -euo pipefail
+
+          eval "$(opam env)"
+
+          opam install -y \
+            dune \
+            cmdliner \
+            menhir \
+            astring \
+            bytesrw \
+            jsont \
+            re
+
+          eval "$(opam env)"
+
+          dune --version
+          ocaml --version
+
+      # 6. Build medical dictionary
+      - name: Build Medical Dictionary
         id: build
         run: |
           set -euo pipefail
 
           eval "$(opam env)"
 
-          opam install -y dune re jsont bytesrw
-          opam install -y ./cdict
-
-          eval "$(opam env)"
-
-          # Verify source files
+          # Verify required files
           test -f build.sh
-          test -s aosp-dictionaries/wordlists/main_en_US.combined
+          test -f gen_dict_list.py
 
-          # Avoid stale output directories
+          # Create isolated Python environment
+          python3 -m venv .venv
+          source .venv/bin/activate
+
+          pip install --upgrade pip
+          pip install babel
+
+          # Verify compiler dependencies
+          test -f cdict/dune-project
+
+          # Remove previous generated output
           rm -rf v[0-9]*
 
-          # Build without modifying build.sh
+          # Build dictionary
           bash build.sh
 
           # Detect actual dictionary format version
-          FORMAT_VERSION=$(cdict/_build/install/default/bin/cdict-tool format-version)
+          FORMAT_VERSION=$(
+            cdict/_build/install/default/bin/cdict-tool format-version
+          )
+
           OUT_DIR="v${FORMAT_VERSION}"
 
-          # Validate generated files
+          echo "Detected dictionary version: $FORMAT_VERSION"
+          echo "Output directory: $OUT_DIR"
+
+          # Verify all generated files
           test -s "$OUT_DIR/en_US.dict"
           test -s "$OUT_DIR/en_US.dict.sha256"
           test -s "$OUT_DIR/dictionaries.xml"
           test -s "$OUT_DIR/substitutions.json"
 
+          # Verify compressed dictionary
+          gzip -t "$OUT_DIR/en_US.dict"
+
+          # Verify checksum file exists and is readable
+          test -s "$OUT_DIR/en_US.dict.sha256"
+
+          # Export output directory
           echo "out_dir=$OUT_DIR" >> "$GITHUB_OUTPUT"
 
-          echo "=== Generated dictionary ==="
+          echo "================================"
+          echo "MEDICAL DICTIONARY BUILD SUCCESS"
+          echo "================================"
+
           ls -lh "$OUT_DIR/"
+
+          echo "=== Dictionary XML ==="
           cat "$OUT_DIR/dictionaries.xml"
 
+      # 7. Upload final dictionary
       - name: Upload Built Dictionary
         uses: actions/upload-artifact@v4
         with:
           name: medical-dict
+          if-no-files-found: error
+          retention-days: 30
           path: |
             ${{ steps.build.outputs.out_dir }}/en_US.dict
             ${{ steps.build.outputs.out_dir }}/en_US.dict.sha256
