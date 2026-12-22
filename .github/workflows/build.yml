@@ -15,11 +15,6 @@ jobs:
           ocaml-compiler: 5.4.0
           dune-cache: true
 
-      - name: Install Dune and Babel
-        run: |
-          opam install -y dune
-          pip install babel
-
       - name: Fetch Tools and Medical Wordlist
         run: |
           HOST="github.com"
@@ -31,8 +26,9 @@ jobs:
           awk 'NF {print " word=" tolower($0) ",f=150"}' eng_repo/words_alpha.txt >> aosp-dictionaries/wordlists/main_en_US.combined
           awk 'NF {print " word=" tolower($0) ",f=160"}' med_repo/wordlist.txt >> aosp-dictionaries/wordlists/main_en_US.combined
 
-      - name: Build Dictionary
+      - name: Install Dependencies and Build Dictionary
         run: |
+          opam install -y dune re
           eval $(opam env)
           bash build.sh
           cat v*/dictionaries.xml
