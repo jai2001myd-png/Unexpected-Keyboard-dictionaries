@@ -1,22 +1,96 @@
+name: Build Medical Dictionary
+on:
+  push:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install OCaml and 【entity-Dune¦canonical_name=Dune】
+        uses: ocaml/setup-ocaml@v3
+        with:
+          ocaml-compiler: 5.4.0
+          【entity-dune¦canonical_name=Dune】-cache: true
+
       - name: Fetch Tools and Medical Wordlist
         run: |
+          set -euxo pipefail
+          rm -rf cdict med_repo eng_repo
           git clone --depth 1 https://github.com/Julow/cdict.git cdict
           git clone --depth 1 https://github.com/glutanimate/wordlist-medicalterms-en.git med_repo
           git clone --depth 1 https://github.com/dwyl/english-words.git eng_repo
 
-          mkdir -p aosp-dictionaries/wordlists
+          # Remove ALL old wordlists first.
+          # This is what caused duplicate v4/en_US.dict rules:
+          # en_US existed in both wordlists/ and wordlists_experimental/
+          rm -rf aosp-dictionaries
           mkdir -p aosp-dictionaries/wordlists_experimental
 
-          OUT=aosp-dictionaries/wordlists_experimental/main_en_US.combined
-          echo "dictionary=main:en_US,locale=en_US,description=English (Medical),date=1700000000,version=1" > "$OUT"
+          python3 - <<'PY'
+          import re, pathlib
+          words = {}
+          def add(path, freq):
+              for line in pathlib.Path(path).read_text(errors="ignore").splitlines():
+                  w = line.strip().lower()
+                  if re.fullmatch(r"[a-z][a-z']*", w):
+                      words[w] = max(words.get(w, 0), freq)
+          add("eng_repo/words_alpha.txt", 150)
+          add("med_repo/wordlist.txt", 200)   # medical words rank higher
+          out = pathlib.Path("aosp-dictionaries/wordlists_experimental/main_en_US.combined")
+          with out.open("w") as f:
+              f.write("dictionary=main:en_US,locale=en_US,description=English (Medical),date=1700000000,version=1\n")
+              for w in sorted(words):
+                  f.write(f" word={w},f={words[w]}\n")
+          print(f"Wrote {len(words)} words to {out}")
+          PY
+          head -5 aosp-dictionaries/wordlists_experimental/main_en_US.combined
 
-          # English words, lower freq
-          tr 'A-Z' 'a-z' < eng_repo/words_alpha.txt | grep -E '^[a-z]+$' | sort -u \
-            | awk '{print " word=" $0 ",f=150"}' >> "$OUT"
+      - name: Install Dependencies and Build Dictionary
+        run: |
+          set -euxo pipefail
+          pip install babel
+          eval $(opam env)
+          opam install -y dune re jsont bytesrw
+          opam install -y --deps-only ./cdict || true
+          eval $(opam env)
 
-          # Medical words, higher freq so they rank first
-          tr 'A-Z' 'a-z' < med_repo/wordlist.txt | grep -E '^[a-z]+$' | sort -u \
-            | awk '{print " word=" $0 ",f=200"}' >> "$OUT"
+          # FIX 1: Makefile pattern rules must use % not *
+          #   v4/*.dict.uncompressed  ->  v4/%.dict.uncompressed
+          #   main_*.combined         ->  main_%.combined
+          if [ -d gen ]; then
+            grep -rl --include='*' -e 'main_\*' -e 'v4/\*' gen 2>/dev/null | while read -r f; do
+              sed -i 's/main_\*\.combined/main_%.combined/g; s|v4/\*\.dict|v4/%.dict|g' "$f" || true
+            done
+          fi
 
-          cp "$OUT" aosp-dictionaries/wordlists/main_en_US.combined
-          wc -l "$OUT" && head -5 "$OUT"
+          # FIX 2: shell calls in build.sh must use the real name, not *
+          #   make v4/*.dict.uncompressed -> make v4/en_US.dict.uncompressed
+          if [ -f build.sh ]; then
+            sed -i 's|v4/\*\.dict|v4/en_US.dict|g; s/main_\*\.combined/main_en_US.combined/g' build.sh
+            cat build.sh
+          fi
+
+          rm -rf v4
+          bash build.sh
+
+          echo "=== Built files ==="
+          find . -name 'en_US.dict' -o -name 'dictionaries.xml' | grep -v '^./cdict/' || true
+          mkdir -p v4
+          DICT=$(find . -name 'en_US.dict' -not -path './cdict/*' | head -1)
+          XML=$(find . -name 'dictionaries.xml' -not -path './cdict/*' | head -1)
+          test -n "$DICT" && cp -f "$DICT" v4/en_US.dict
+          test -n "$XML" && cp -f "$XML" v4/dictionaries.xml
+          ls -lh v4/
+          cat v4/dictionaries.xml
+
+      - name: Upload Built Dictionary
+        uses: actions/upload-artifact@v4
+        with:
+          name: medical-dict
+          path: |
+            v4/en_US.dict
+            v4/dictionaries.xml
+            aosp-dictionaries/wordlists_experimental/main_en_US.combined
