@@ -23,10 +23,9 @@ jobs:
           git clone --depth 1 https://github.com/glutanimate/wordlist-medicalterms-en.git med_repo
           git clone --depth 1 https://github.com/dwyl/english-words.git eng_repo
 
-          # Remove ALL old wordlists first.
-          # This is what caused duplicate v4/en_US.dict rules:
-          # en_US existed in both wordlists/ and wordlists_experimental/
+          # build.sh needs the SAME file in BOTH folders
           rm -rf aosp-dictionaries
+          mkdir -p aosp-dictionaries/wordlists
           mkdir -p aosp-dictionaries/wordlists_experimental
 
           python3 - <<'PY'
@@ -38,7 +37,7 @@ jobs:
                   if re.fullmatch(r"[a-z][a-z']*", w):
                       words[w] = max(words.get(w, 0), freq)
           add("eng_repo/words_alpha.txt", 150)
-          add("med_repo/wordlist.txt", 200)   # medical words rank higher
+          add("med_repo/wordlist.txt", 200)
           out = pathlib.Path("aosp-dictionaries/wordlists_experimental/main_en_US.combined")
           with out.open("w") as f:
               f.write("dictionary=main:en_US,locale=en_US,description=English (Medical),date=1700000000,version=1\n")
@@ -46,28 +45,28 @@ jobs:
                   f.write(f" word={w},f={words[w]}\n")
           print(f"Wrote {len(words)} words to {out}")
           PY
-          head -5 aosp-dictionaries/wordlists_experimental/main_en_US.combined
+
+          cp aosp-dictionaries/wordlists_experimental/main_en_US.combined aosp-dictionaries/wordlists/main_en_US.combined
+          ls -lh aosp-dictionaries/wordlists/ aosp-dictionaries/wordlists_experimental/
+          head -5 aosp-dictionaries/wordlists/main_en_US.combined
 
       - name: Install Dependencies and Build Dictionary
         run: |
           set -euxo pipefail
           pip install babel
           eval $(opam env)
-          opam install -y dune re jsont bytesrw
+          opam install -y 【entity-dune¦canonical_name=Dune】 re jsont bytesrw
           opam install -y --deps-only ./cdict || true
           eval $(opam env)
 
-          # FIX 1: Makefile pattern rules must use % not *
-          #   v4/*.dict.uncompressed  ->  v4/%.dict.uncompressed
-          #   main_*.combined         ->  main_%.combined
+          # Fix Makefile pattern: * -> %
           if [ -d gen ]; then
-            grep -rl --include='*' -e 'main_\*' -e 'v4/\*' gen 2>/dev/null | while read -r f; do
+            grep -rl -e 'main_\*' -e 'v4/\*' gen 2>/dev/null | while read -r f; do
               sed -i 's/main_\*\.combined/main_%.combined/g; s|v4/\*\.dict|v4/%.dict|g' "$f" || true
             done
           fi
 
-          # FIX 2: shell calls in build.sh must use the real name, not *
-          #   make v4/*.dict.uncompressed -> make v4/en_US.dict.uncompressed
+          # Fix shell call in build.sh: * -> en_US
           if [ -f build.sh ]; then
             sed -i 's|v4/\*\.dict|v4/en_US.dict|g; s/main_\*\.combined/main_en_US.combined/g' build.sh
             cat build.sh
@@ -93,4 +92,4 @@ jobs:
           path: |
             v4/en_US.dict
             v4/dictionaries.xml
-            aosp-dictionaries/wordlists_experimental/main_en_US.combined
+            aosp-dictionaries/wordlists/main_en_US.combined
