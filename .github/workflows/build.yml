@@ -13,9 +13,12 @@ jobs:
         uses: ocaml/setup-ocaml@v3
         with:
           ocaml-compiler: 5.1.1
+          dune-cache: true
 
-      - name: Install Python Babel
-        run: pip install babel
+      - name: Install Dune and Babel
+        run: |
+          opam install -y dune
+          pip install babel
 
       - name: Fetch Tools and Medical Wordlist
         run: |
@@ -29,7 +32,9 @@ jobs:
           awk 'NF {print " word=" tolower($0) ",f=160"}' med_repo/wordlist.txt >> aosp-dictionaries/wordlists/main_en_US.combined
 
       - name: Build Dictionary
-        run: bash build.sh
+        run: |
+          eval $(opam env)
+          bash build.sh
 
       - name: Upload Built Dictionary
         uses: actions/upload-artifact@v4
